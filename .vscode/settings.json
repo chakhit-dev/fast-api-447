@@ -1,0 +1,6 @@
+{
+    "python.analysis.extraPaths": [
+        "./src",
+        "./models/OpenThai2.1-OCR-Text"
+    ]
+}

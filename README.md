@@ -1,0 +1,1 @@
+uv run fastapi dev src/fast_api_447/main.py
