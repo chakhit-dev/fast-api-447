@@ -255,7 +255,7 @@ def build_summary_flex_message(state_id: str, data: dict) -> dict:
                         "margin": "lg",
                         "contents": [
                             make_action_btn("ยืนยัน", "confirm", "#16A34A"),
-                            make_action_btn("แก้ไข", "edit", "#2563EB"),
+                            # make_action_btn("แก้ไข", "edit", "#2563EB"),
                             make_action_btn("ยกเลิก", "cancel", "#DC2626"),
                         ],
                     },
@@ -409,11 +409,11 @@ def build_income_summary_flex(state_id: str, data: dict) -> dict:
                                 "confirm",
                                 "#16A34A"
                             ),
-                            make_action_btn(
-                                "แก้ไข",
-                                "edit",
-                                "#2563EB"
-                            ),
+                            # make_action_btn(
+                            #     "แก้ไข",
+                            #     "edit",
+                            #     "#2563EB"
+                            # ),
                             make_action_btn(
                                 "ยกเลิก",
                                 "cancel",
@@ -439,5 +439,7 @@ def reply_line_message(reply_token: str, messages: list[dict]):
         "messages": messages,
     }
     response = requests.post(url, headers=headers, json=payload, timeout=10)
+    if not response.ok:
+        print("LINE API ERROR:", response.status_code, response.text, flush=True)
     response.raise_for_status()
     return response.json()

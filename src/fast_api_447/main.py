@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from fast_api_447.services.ocr_service import read_image
 from fast_api_447.services.slip_extractor import extract_slip
-from fast_api_447.services.db import insert_transaction
+from fast_api_447.services.db import insert_transaction, getSummeryCatetogy
 
 load_dotenv()
 
@@ -74,6 +74,10 @@ async def handle_image(event):
 def read_root():
     return {"Hello": "World"}
 
+@app.post("/user/{user_id}")
+def get_user(user_id: str):
+    data = getSummeryCatetogy(user_id)
+    return data
 
 # LINE WEBHOOK
 @app.post("/webhook")
@@ -216,6 +220,9 @@ async def line_webhook(request: Request):
                             [summary_flex],
                         )
 
+                elif text == "สรุปรายการใช้จ่าย":
+                    print('A')
+
             # IMAGE (OCR)
             elif msg_type == "image":
                 try:
@@ -338,45 +345,6 @@ async def line_webhook(request: Request):
                         reply_token,
                         [{"type": "text", "text": msg_success}],
                     )
-
-            # 3. กดปุ่ม "แก้ไข"
-            elif action == "edit" and state_id:
-                record = get_user_state(user_id)
-                if not record or record.get("state_id") != state_id:
-                    if reply_token:
-                        await run_in_threadpool(
-                            reply_line_message,
-                            reply_token,
-                            [{"type": "text", "text": "รายการนี้หมดอายุแล้วครับ"}],
-                        )
-                    continue
-
-                if record.get("source") == "manual":
-                    update_user_state(
-                        user_id=user_id,
-                        state_id=state_id,
-                        updates={"amount": None, "receiver_name": None, "description": None},
-                        step="waiting_amount",
-                    )
-                    if reply_token:
-                        await run_in_threadpool(
-                            reply_line_message,
-                            reply_token,
-                            [{"type": "text", "text": "พิมพ์จำนวนเงินใหม่:"}],
-                        )
-                else:
-                    updated_record = update_user_state(
-                        user_id=user_id,
-                        state_id=state_id,
-                        updates={"description": None},
-                        step="waiting_category",
-                    )
-                    if updated_record and reply_token:
-                        category_flex = build_category_flex_message(
-                            state_id=updated_record["state_id"],
-                            slip_data=updated_record["data"],
-                        )
-                        await run_in_threadpool(reply_line_message, reply_token, [category_flex])
 
             # 4. กดปุ่ม "ยกเลิก" -> ลบ State ออกจาก RAM
             elif action == "cancel" and state_id:
