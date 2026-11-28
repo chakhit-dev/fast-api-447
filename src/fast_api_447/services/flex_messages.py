@@ -1,15 +1,11 @@
 import os
 import urllib.parse
-from typing import Union
 import requests
 
 LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "")
 
 
-def build_category_flex_message(slip_id: Union[int, str], slip_data: dict) -> dict:
-    """
-    สร้าง LINE Flex Message การ์ด 'ตรวจพบรายการโอนเงิน' พร้อมปุ่มเลือกหมวดหมู่ 6 ปุ่ม
-    """
+def build_category_flex_message(state_id: str, slip_data: dict) -> dict:
     receiver = slip_data.get("receiver_name") or "ไม่ระบุผู้รับ"
     amount = f"{slip_data['amount']:,.2f} ฿" if slip_data.get("amount") is not None else "-"
 
@@ -22,7 +18,7 @@ def build_category_flex_message(slip_id: Union[int, str], slip_data: dict) -> di
     def make_category_btn(icon: str, label: str) -> dict:
         postback_data = urllib.parse.urlencode({
             "action": "set_category",
-            "draft_id": slip_id,
+            "state_id": state_id,
             "category": label,
         })
         return {
@@ -167,10 +163,7 @@ def build_category_flex_message(slip_id: Union[int, str], slip_data: dict) -> di
     }
 
 
-def build_summary_flex_message(draft_id: str, data: dict) -> dict:
-    """
-    สร้าง LINE Flex Message การ์ด 'สรุปรายการรายจ่าย' พร้อมปุ่ม ยืนยัน / แก้ไข / ยกเลิก
-    """
+def build_summary_flex_message(state_id: str, data: dict) -> dict:
     receiver = data.get("receiver_name") or "ไม่ระบุผู้รับ"
     amount = f"{data['amount']:,.2f} บาท" if data.get("amount") is not None else "-"
     category = data.get("category") or "-"
@@ -192,7 +185,7 @@ def build_summary_flex_message(draft_id: str, data: dict) -> dict:
     def make_action_btn(label: str, action_name: str, bg_color: str) -> dict:
         postback_data = urllib.parse.urlencode({
             "action": action_name,
-            "draft_id": draft_id,
+            "state_id": state_id,
         })
         return {
             "type": "box",
@@ -272,8 +265,169 @@ def build_summary_flex_message(draft_id: str, data: dict) -> dict:
     }
 
 
+def build_income_summary_flex(state_id: str, data: dict) -> dict:
+    receiver = data.get("receiver_name") or "-"
+    amount = (
+        f"{data['amount']:,.2f} บาท"
+        if data.get("amount") is not None else "-"
+    )
+
+    category = data.get("category") or "รายรับ"
+    description = data.get("description") or "-"
+
+    tx_date = data.get("transaction_date")
+    date_str = (
+        f"{tx_date.day:02d}/{tx_date.month:02d}/{tx_date.year + 543}"
+        if tx_date else "-"
+    )
+
+    tx_time = data.get("transaction_time")
+    time_str = tx_time.strftime("%H:%M") if tx_time else "-"
+
+    def make_row(label: str, value: str) -> dict:
+        return {
+            "type": "box",
+            "layout": "horizontal",
+            "margin": "md",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": label,
+                    "color": "#9E9E9E",
+                    "size": "sm",
+                    "flex": 2,
+                },
+                {
+                    "type": "text",
+                    "text": value,
+                    "color": "#FFFFFF",
+                    "size": "sm",
+                    "weight": "bold",
+                    "align": "end",
+                    "flex": 4,
+                    "wrap": True,
+                },
+            ],
+        }
+
+    def make_action_btn(
+        label: str,
+        action_name: str,
+        bg_color: str
+    ) -> dict:
+        postback_data = urllib.parse.urlencode({
+            "action": action_name,
+            "state_id": state_id,
+        })
+
+        return {
+            "type": "box",
+            "layout": "vertical",
+            "backgroundColor": bg_color,
+            "cornerRadius": "8px",
+            "paddingAll": "10px",
+            "flex": 1,
+            "action": {
+                "type": "postback",
+                "label": label,
+                "data": postback_data,
+                "displayText": label,
+            },
+            "contents": [
+                {
+                    "type": "text",
+                    "text": label,
+                    "color": "#FFFFFF",
+                    "weight": "bold",
+                    "size": "sm",
+                    "align": "center",
+                }
+            ],
+        }
+
+    return {
+        "type": "flex",
+        "altText": f"สรุปรายการรายรับ {amount}",
+        "contents": {
+            "type": "bubble",
+            "size": "mega",
+            "styles": {
+                "body": {
+                    "backgroundColor": "#121212"
+                }
+            },
+            "body": {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "16px",
+                "contents": [
+                    {
+                        "type": "box",
+                        "layout": "vertical",
+                        "backgroundColor": "#1E1E1E",
+                        "borderColor": "#2E2E2E",
+                        "borderWidth": "1px",
+                        "cornerRadius": "12px",
+                        "paddingAll": "16px",
+                        "contents": [
+                            {
+                                "type": "text",
+                                "text": "สรุปรายการรายรับ",
+                                "color": "#FFFFFF",
+                                "weight": "bold",
+                                "size": "lg",
+                            },
+                            {
+                                "type": "separator",
+                                "color": "#333333",
+                                "margin": "md",
+                            },
+                            make_row("วันที่", date_str),
+                            make_row("เวลา", time_str),
+                            make_row("แหล่งที่มา", receiver),
+                            make_row("จำนวนเงิน", amount),
+                            make_row("หมวดหมู่", category),
+                            make_row("รายละเอียด", description),
+                            {
+                                "type": "text",
+                                "text": "รายรับ",
+                                "color": "#22C55E",
+                                "weight": "bold",
+                                "size": "sm",
+                                "margin": "lg",
+                            },
+                        ],
+                    },
+                    {
+                        "type": "box",
+                        "layout": "horizontal",
+                        "spacing": "sm",
+                        "margin": "lg",
+                        "contents": [
+                            make_action_btn(
+                                "ยืนยัน",
+                                "confirm",
+                                "#16A34A"
+                            ),
+                            make_action_btn(
+                                "แก้ไข",
+                                "edit",
+                                "#2563EB"
+                            ),
+                            make_action_btn(
+                                "ยกเลิก",
+                                "cancel",
+                                "#DC2626"
+                            ),
+                        ],
+                    },
+                ],
+            },
+        },
+    }
+
+
 def reply_line_message(reply_token: str, messages: list[dict]):
-    """ส่งข้อความ/Flex Message ตอบกลับไปยัง LINE ผู้ใช้ผ่าน replyToken"""
     token = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", LINE_CHANNEL_ACCESS_TOKEN)
     url = "https://api.line.me/v2/bot/message/reply"
     headers = {

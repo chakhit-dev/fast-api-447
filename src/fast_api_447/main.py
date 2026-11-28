@@ -1,8 +1,12 @@
-
 import os
 import json
 import requests
 import urllib.parse
+
+import time
+import uuid
+from decimal import Decimal, InvalidOperation
+from datetime import datetime
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, HTTPException
@@ -10,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from fast_api_447.services.ocr_service import read_image
 from fast_api_447.services.slip_extractor import extract_slip
-from fast_api_447.services.db import insert_confirmed_slip
+from fast_api_447.services.db import insert_transaction
 
 load_dotenv()
 
@@ -19,68 +23,44 @@ CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
 if not CHANNEL_ACCESS_TOKEN:
     raise RuntimeError("LINE_CHANNEL_ACCESS_TOKEN not found")
 
-from fast_api_447.services.draft_store import (
-    save_draft,
-    get_draft,
-    update_draft_category,
-    update_draft_description,
-    pop_draft,
-)
 from fast_api_447.services.flex_messages import (
     build_category_flex_message,
     build_summary_flex_message,
     reply_line_message,
+    build_income_summary_flex,
+)
+
+from fast_api_447.services.user_state import (
+    create_user_state,
+    get_user_state,
+    update_user_state,
+    clear_user_state,
 )
 
 app = FastAPI()
 
+
 # DOWNLOAD IMAGE FROM LINE
-
 def download_line_image(message_id: str):
-
-    url = (
-        f"https://api-data.line.me/v2/"
-        f"bot/message/{message_id}/content"
-    )
-
+    url = f"https://api-data.line.me/v2/bot/message/{message_id}/content"
     response = requests.get(
         url,
-        headers={
-            "Authorization": f"Bearer {CHANNEL_ACCESS_TOKEN}"
-        },
-        timeout=30
+        headers={"Authorization": f"Bearer {CHANNEL_ACCESS_TOKEN}"},
+        timeout=30,
     )
-
     response.raise_for_status()
-
     return response.content
+
 
 # IMAGE HANDLER
 async def handle_image(event):
-
     message_id = event["message"]["id"]
-
     print("Downloading image:", message_id, flush=True)
 
-    # Download image
-    image_bytes = await run_in_threadpool(
-        download_line_image,
-        message_id
-    )
+    image_bytes = await run_in_threadpool(download_line_image, message_id)
+    print("Image downloaded:", len(image_bytes), "bytes", flush=True)
 
-    print(
-        "Image downloaded:",
-        len(image_bytes),
-        "bytes",
-        flush=True
-    )
-
-    # OCR
-    result = await run_in_threadpool(
-        read_image,
-        image_bytes
-    )
-
+    result = await run_in_threadpool(read_image, image_bytes)
     text = result["text"]
 
     print("\n========== OCR RESULT ==========")
@@ -89,25 +69,21 @@ async def handle_image(event):
 
     return text
 
+
 @app.get("/")
 def read_root():
     return {"Hello": "World"}
 
-# LINE WEBHOOK
 
+# LINE WEBHOOK
 @app.post("/webhook")
 async def line_webhook(request: Request):
-
     print("\n========== WEBHOOK RECEIVED ==========", flush=True)
-
     data = await request.json()
-
     events = data.get("events", [])
-
     print(f"TOTAL EVENTS: {len(events)}", flush=True)
 
     for event in events:
-
         event_type = event.get("type")
         reply_token = event.get("replyToken")
         user_id = event.get("source", {}).get("userId")
@@ -115,34 +91,138 @@ async def line_webhook(request: Request):
         print("EVENT TYPE:", event_type, flush=True)
 
         if event_type == "message":
-
             msg = event.get("message", {})
             msg_type = msg.get("type")
             message_id = msg.get("id")
+            state = get_user_state(user_id)
 
             print("MESSAGE TYPE:", msg_type, flush=True)
 
-            # TEXT
             if msg_type == "text":
-
-                text = msg.get("text")
-
+                text = msg.get("text", "").strip()
                 print("TEXT:", text, flush=True)
 
-            # IMAGE
-            elif msg_type == "image":
+                # 1. เริ่ม Flow เพิ่มรายรับ (Manual)
+                if text == "เพิ่มรายรับ":
+                    create_user_state(
+                        user_id=user_id,
+                        source="manual",
+                        step="waiting_amount",
+                        data={
+                            "user_id": user_id,
+                            "message_id": None,
+                            "receiver_name": None,
+                            "amount": None,
+                            "type": "income",
+                            "transaction_date": datetime.now().date(),
+                            "transaction_time": datetime.now().time().replace(microsecond=0),
+                            "category": "รายรับ",
+                            "description": None,
+                            "raw_ocr_text": None,
+                        },
+                    )
 
+                    if reply_token:
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [{"type": "text", "text": "พิมพ์จำนวนเงิน:"}],
+                        )
+
+                # 2. รับจำนวนเงิน + เก็บ message_id (Manual)
+                elif state and state["source"] == "manual" and state["step"] == "waiting_amount":
+                    try:
+                        amount = Decimal(text.replace(",", ""))
+                        if not amount.is_finite() or amount <= 0:
+                            raise ValueError()
+                    except (InvalidOperation, ValueError):
+                        reply = "กรุณาพิมพ์จำนวนเงินให้ถูกต้อง เช่น 1500 หรือ 1,500.50"
+                    else:
+                        update_user_state(
+                            user_id=user_id,
+                            state_id=state["state_id"],
+                            updates={
+                                "amount": amount,
+                                "message_id": message_id,
+                            },
+                            step="waiting_receiver",
+                        )
+                        reply = "กรุณาพิมพ์แหล่งที่มา / ชื่อผู้โอน หรือพิมพ์ - เพื่อข้าม"
+
+                    if reply_token:
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [{"type": "text", "text": reply}],
+                        )
+
+                # 3. รับแหล่งที่มา / ผู้โอน -> เก็บลง receiver_name (Manual)
+                elif state and state["source"] == "manual" and state["step"] == "waiting_receiver":
+                    receiver_name = None if text == "-" else text
+                    update_user_state(
+                        user_id=user_id,
+                        state_id=state["state_id"],
+                        updates={"receiver_name": receiver_name},
+                        step="waiting_description",
+                    )
+
+                    if reply_token:
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [{"type": "text", "text": "กรุณาพิมพ์รายละเอียดรายรับ หรือพิมพ์ - เพื่อข้าม"}],
+                        )
+
+                # 4. รับรายละเอียดรายรับ (Manual)
+                elif state and state["source"] == "manual" and state["step"] == "waiting_description":
+                    description = None if text == "-" else text
+                    updated_state = update_user_state(
+                        user_id=user_id,
+                        state_id=state["state_id"],
+                        updates={"description": description},
+                        step="waiting_confirm",
+                    )
+
+                    flex = build_income_summary_flex(
+                        state_id=updated_state["state_id"],
+                        data=updated_state["data"],
+                    )
+
+                    if reply_token:
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [flex],
+                        )
+
+                # 5. รับรายละเอียดเพิ่มเติมกรณีเลือกหมวดหมู่ "อื่น ๆ" (OCR)
+                elif state and state["source"] == "ocr" and state["step"] == "waiting_other_description":
+                    updated_state = update_user_state(
+                        user_id=user_id,
+                        state_id=state["state_id"],
+                        updates={"description": text},
+                        step="waiting_confirm",
+                    )
+
+                    summary_flex = build_summary_flex_message(
+                        state_id=updated_state["state_id"],
+                        data=updated_state["data"],
+                    )
+
+                    if reply_token:
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [summary_flex],
+                        )
+
+            # IMAGE (OCR)
+            elif msg_type == "image":
                 try:
                     ocr_text = await handle_image(event)
                     slip_data = extract_slip(ocr_text)
                     print("OCR COMPLETED:", ocr_text, flush=True)
 
-                    filtertext = extract_slip(ocr_text)
-                    
-
-                    print('filtertext : ', filtertext)
-
-                    # เช็กว่าอ่านยอดเงินได้หรือไม่
                     if slip_data.get("amount") is None:
                         if reply_token:
                             await run_in_threadpool(
@@ -152,54 +232,58 @@ async def line_webhook(request: Request):
                             )
                         continue
 
-                    # เก็บลง RAM ชั่วคราว (ยังไม่ INSERT ลง MariaDB)
-                    draft_id = save_draft(
+                    state_data = {
+                        **slip_data,
+                        "user_id": user_id,
+                        "message_id": message_id,
+                        "type": slip_data.get("type", "expense"),
+                        "category": None,
+                        "description": slip_data.get("description"),
+                        "raw_ocr_text": ocr_text,
+                    }
+
+                    new_state = create_user_state(
                         user_id=user_id,
-                        slip_data=slip_data,
-                        message_id=message_id,
-                        raw_ocr_text=ocr_text,
+                        source="ocr",
+                        step="waiting_category",
+                        data=state_data,
                     )
 
-                    # ส่งการ์ดเลือกหมวดหมู่กลับไปให้ผู้ใช้
                     if reply_token:
                         category_flex = build_category_flex_message(
-                            slip_id=draft_id,
-                            slip_data=slip_data,
+                            state_id=new_state["state_id"],
+                            slip_data=new_state["data"],
                         )
                         await run_in_threadpool(reply_line_message, reply_token, [category_flex])
 
                 except Exception as e:
-
-                    print(
-                        "OCR ERROR:",
-                        repr(e),
-                        flush=True
-                    )
+                    print("OCR ERROR:", repr(e), flush=True)
 
         elif event_type == "follow":
-
             print("มีลูกค้าเพิ่มเพื่อน", flush=True)
 
         elif event_type == "unfollow":
-
             print("ลูกค้าบล็อก OA", flush=True)
 
         elif event_type == "postback":
-
-            print("POSTBACK:", event.get("postback"), flush=True)
-
             raw_data = event.get("postback", {}).get("data", "")
             print("POSTBACK:", raw_data, flush=True)
 
             params = urllib.parse.parse_qs(raw_data)
             action = params.get("action", [None])[0]
-            # รองรับทั้ง key ชื่อ draft_id และ slip_id เผื่อใน build_category_flex_message ใช้ชื่อ slip_id
-            draft_id = params.get("draft_id", params.get("slip_id", [None]))[0]
+            state_id = params.get("state_id", [None])[0]
 
-            # 2.1 กดเลือกหมวดหมู่
-            if action == "set_category" and draft_id:
+            # 1. กดเลือกหมวดหมู่
+            if action == "set_category" and state_id:
                 category = params.get("category", [""])[0]
-                record = update_draft_category(user_id, draft_id, category)
+                next_step = "waiting_other_description" if category == "อื่น ๆ" else "waiting_confirm"
+
+                record = update_user_state(
+                    user_id=user_id,
+                    state_id=state_id,
+                    updates={"category": category},
+                    step=next_step,
+                )
 
                 if not record:
                     if reply_token:
@@ -210,7 +294,6 @@ async def line_webhook(request: Request):
                         )
                     continue
 
-                # ถ้าเลือก "อื่น ๆ" ให้ถามรายละเอียดเพิ่มเติมก่อน
                 if category == "อื่น ๆ":
                     if reply_token:
                         await run_in_threadpool(
@@ -219,14 +302,17 @@ async def line_webhook(request: Request):
                             [{"type": "text", "text": "กรุณาพิมพ์รายละเอียดเพิ่มเติมสำหรับรายการนี้:"}],
                         )
                 else:
-                    summary_flex = build_summary_flex_message(draft_id=draft_id, data=record["data"])
+                    summary_flex = build_summary_flex_message(
+                        state_id=record["state_id"],
+                        data=record["data"],
+                    )
                     if reply_token:
                         await run_in_threadpool(reply_line_message, reply_token, [summary_flex])
 
-            # 2.2 กดปุ่ม "ยืนยัน" -> บันทึกลง MariaDB จริง
-            elif action == "confirm" and draft_id:
-                final_data = pop_draft(user_id, draft_id)
-                if not final_data:
+            # 2. กดปุ่ม "ยืนยัน" -> บันทึกลง MariaDB และเคลียร์ State
+            elif action == "confirm" and state_id:
+                record = get_user_state(user_id)
+                if not record or record.get("state_id") != state_id:
                     if reply_token:
                         await run_in_threadpool(
                             reply_line_message,
@@ -235,29 +321,66 @@ async def line_webhook(request: Request):
                         )
                     continue
 
-                inserted_id = await run_in_threadpool(insert_confirmed_slip, final_data)
+                final_data = record["data"]
+                clear_user_state(user_id, state_id=state_id)
+
+                inserted_id = await run_in_threadpool(insert_transaction, final_data)
                 print(f"INSERTED TO MARIADB ID: {inserted_id}", flush=True)
 
                 if reply_token:
+                    msg_success = (
+                        "✅ บันทึกรายการรายรับเรียบร้อยแล้ว"
+                        if record.get("source") == "manual"
+                        else "✅ บันทึกรายการรายจ่ายเรียบร้อยแล้ว"
+                    )
                     await run_in_threadpool(
                         reply_line_message,
                         reply_token,
-                        [{"type": "text", "text": "✅ บันทึกรายการรายจ่ายเรียบร้อยแล้ว"}],
+                        [{"type": "text", "text": msg_success}],
                     )
 
-            # 2.3 กดปุ่ม "แก้ไข" -> ส่งการ์ดเลือกหมวดหมู่กลับไปใหม่
-            elif action == "edit" and draft_id:
-                record = get_draft(user_id, draft_id)
-                if record and reply_token:
-                    category_flex = build_category_flex_message(
-                        slip_id=draft_id,
-                        slip_data=record["data"],
-                    )
-                    await run_in_threadpool(reply_line_message, reply_token, [category_flex])
+            # 3. กดปุ่ม "แก้ไข"
+            elif action == "edit" and state_id:
+                record = get_user_state(user_id)
+                if not record or record.get("state_id") != state_id:
+                    if reply_token:
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [{"type": "text", "text": "รายการนี้หมดอายุแล้วครับ"}],
+                        )
+                    continue
 
-            # 2.4 กดปุ่ม "ยกเลิก" -> ลบออกจาก RAM โดยไม่ลง MariaDB
-            elif action == "cancel" and draft_id:
-                pop_draft(user_id, draft_id)
+                if record.get("source") == "manual":
+                    update_user_state(
+                        user_id=user_id,
+                        state_id=state_id,
+                        updates={"amount": None, "receiver_name": None, "description": None},
+                        step="waiting_amount",
+                    )
+                    if reply_token:
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [{"type": "text", "text": "พิมพ์จำนวนเงินใหม่:"}],
+                        )
+                else:
+                    updated_record = update_user_state(
+                        user_id=user_id,
+                        state_id=state_id,
+                        updates={"description": None},
+                        step="waiting_category",
+                    )
+                    if updated_record and reply_token:
+                        category_flex = build_category_flex_message(
+                            state_id=updated_record["state_id"],
+                            slip_data=updated_record["data"],
+                        )
+                        await run_in_threadpool(reply_line_message, reply_token, [category_flex])
+
+            # 4. กดปุ่ม "ยกเลิก" -> ลบ State ออกจาก RAM
+            elif action == "cancel" and state_id:
+                clear_user_state(user_id, state_id=state_id)
                 if reply_token:
                     await run_in_threadpool(
                         reply_line_message,
@@ -266,7 +389,6 @@ async def line_webhook(request: Request):
                     )
 
         elif event_type == "unsend":
-
             print("UNSEND:", event.get("unsend"), flush=True)
 
     return {"status": "ok"}

@@ -3,6 +3,11 @@ from typing import Optional
 import pymysql
 from pymysql.cursors import DictCursor
 
+print("DB_HOST:", os.getenv("DB_HOST"))
+print("DB_PORT:", os.getenv("DB_PORT"))
+print("DB_USER:", os.getenv("DB_USER"))
+print("DB_NAME:", repr(os.getenv("DB_NAME")))
+
 
 def get_db_connection():
     return pymysql.connect(
@@ -17,19 +22,20 @@ def get_db_connection():
     )
 
 
-def insert_confirmed_slip(data: dict) -> Optional[int]:
-    """บันทึกลง MariaDB เฉพาะตอนที่ผู้ใช้กดปุ่ม 'ยืนยัน' เท่านั้น"""
+def insert_transaction(data: dict) -> Optional[int]:
+    """บันทึกรายการรายรับและรายจ่ายลง MariaDB"""
     sql = """
         INSERT IGNORE INTO slip_transactions (
-            user_id, message_id, receiver_name, amount,
+            user_id, message_id, receiver_name, amount, type,
             transaction_date, transaction_time, category, description, raw_ocr_text
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """
     values = (
         data["user_id"],
         data.get("message_id"),
         data.get("receiver_name"),
         data["amount"],
+        data.get("type", "expense"),
         data.get("transaction_date"),
         data.get("transaction_time"),
         data.get("category"),
