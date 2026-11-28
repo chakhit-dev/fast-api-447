@@ -14,7 +14,8 @@ from starlette.concurrency import run_in_threadpool
 
 from fast_api_447.services.ocr_service import read_image
 from fast_api_447.services.slip_extractor import extract_slip
-from fast_api_447.services.db import insert_transaction, getSummeryCatetogy
+from fast_api_447.services.db import insert_transaction, getSummeryCatetogy, getTodayExpense, update_transaction, delete_transaction
+from fastapi import Body, HTTPException
 
 load_dotenv()
 
@@ -28,6 +29,7 @@ from fast_api_447.services.flex_messages import (
     build_summary_flex_message,
     reply_line_message,
     build_income_summary_flex,
+    build_today_expense_flex,
 )
 
 from fast_api_447.services.user_state import (
@@ -78,6 +80,73 @@ def read_root():
 def get_user(user_id: str):
     data = getSummeryCatetogy(user_id)
     return data
+
+@app.patch("/update_transaction/{user_id}/{transaction_id}")
+def update_user_transaction(
+    user_id: str,
+    transaction_id: int,
+    data: dict = Body(...)
+):
+    allowed_fields = {
+        "receiver_name",
+        "amount",
+        "category",
+        "description",
+        "transaction_date",
+        "transaction_time",
+    }
+
+    # ตรวจสอบ Field ที่ส่งมา
+    if not data:
+        raise HTTPException(400, "ไม่มีข้อมูลที่ต้องการแก้ไข")
+
+    invalid_fields = set(data.keys()) - allowed_fields
+
+    if invalid_fields:
+        raise HTTPException(
+            400,
+            f"ไม่อนุญาตให้แก้ไข Field: {invalid_fields}"
+        )
+
+    if any(value is None for value in data.values()):
+        raise HTTPException(400, "ห้ามส่งค่า null")
+
+    success = update_transaction(
+        user_id,
+        transaction_id,
+        data
+    )
+
+    if not success:
+        raise HTTPException(404, "ไม่พบรายการนี้")
+
+    return {
+        "status": "success",
+        "message": "แก้ไขรายการเรียบร้อยแล้ว",
+        "transaction_id": transaction_id
+    }
+
+@app.delete("/delete_transaction/{user_id}/{transaction_id}")
+def delete_user_transaction(
+    user_id: str,
+    transaction_id: int
+):
+    success = delete_transaction(
+        user_id,
+        transaction_id
+    )
+
+    if not success:
+        raise HTTPException(
+            status_code=404,
+            detail="ไม่พบรายการนี้"
+        )
+
+    return {
+        "status": "success",
+        "message": "ลบรายการเรียบร้อยแล้ว",
+        "transaction_id": transaction_id
+    }
 
 # LINE WEBHOOK
 @app.post("/webhook")
@@ -221,7 +290,24 @@ async def line_webhook(request: Request):
                         )
 
                 elif text == "สรุปรายการใช้จ่าย":
-                    print('A')
+                    try:
+                        data = await run_in_threadpool(
+                            getTodayExpense,
+                            user_id
+                        )
+
+                        print("TODAY EXPENSE DATA:", data, flush=True)
+
+                        flex_msg = build_today_expense_flex(data)
+
+                        await run_in_threadpool(
+                            reply_line_message,
+                            reply_token,
+                            [flex_msg]
+                        )
+
+                    except Exception as e:
+                        print("TODAY EXPENSE ERROR:", repr(e), flush=True)
 
             # IMAGE (OCR)
             elif msg_type == "image":

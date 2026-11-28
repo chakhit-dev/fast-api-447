@@ -1,6 +1,7 @@
 import os
 import urllib.parse
 import requests
+from datetime import datetime, date, timedelta
 
 LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "")
 
@@ -420,6 +421,233 @@ def build_income_summary_flex(state_id: str, data: dict) -> dict:
                                 "#DC2626"
                             ),
                         ],
+                    },
+                ],
+            },
+        },
+    }
+
+def build_today_expense_flex(data: dict) -> dict:
+    total_expense = float(data.get("total_expense", 0))
+    today = data.get("date")
+    total_transactions = data.get("total_transactions", 0)
+
+    # แปลงวันที่เป็น พ.ศ.
+    if today:
+        if isinstance(today, str):
+            today = datetime.strptime(today, "%Y-%m-%d").date()
+
+        date_str = (
+            f"{today.day:02d}/{today.month:02d}/{today.year + 543}"
+        )
+    else:
+        date_str = "-"
+
+    # ข้อความกรณีไม่มีรายจ่าย
+    if total_transactions == 0:
+        detail_text = "วันนี้คุณยังไม่มีรายการรายจ่าย 🎉"
+    else:
+        detail_text = f"วันนี้คุณมีรายจ่ายทั้งหมด {total_transactions} รายการ"
+
+    return {
+        "type": "flex",
+        "altText": f"สรุปรายจ่ายวันนี้ {total_expense:,.2f} บาท",
+        "contents": {
+            "type": "bubble",
+            "size": "mega",
+            "styles": {
+                "body": {
+                    "backgroundColor": "#121212"
+                }
+            },
+            "body": {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "20px",
+                "contents": [
+                    {
+                        "type": "text",
+                        "text": "📊 สรุปรายจ่ายวันนี้",
+                        "color": "#FFFFFF",
+                        "weight": "bold",
+                        "size": "lg",
+                    },
+                    {
+                        "type": "text",
+                        "text": date_str,
+                        "color": "#9E9E9E",
+                        "size": "sm",
+                        "margin": "sm",
+                    },
+                    {
+                        "type": "separator",
+                        "color": "#333333",
+                        "margin": "lg",
+                    },
+                    {
+                        "type": "box",
+                        "layout": "vertical",
+                        "backgroundColor": "#1E1E1E",
+                        "cornerRadius": "12px",
+                        "paddingAll": "20px",
+                        "margin": "lg",
+                        "contents": [
+                            {
+                                "type": "text",
+                                "text": "รายจ่ายทั้งหมด",
+                                "color": "#9E9E9E",
+                                "size": "sm",
+                                "align": "center",
+                            },
+                            {
+                                "type": "text",
+                                "text": f"{total_expense:,.2f}",
+                                "color": "#EF4444",
+                                "weight": "bold",
+                                "size": "3xl",
+                                "align": "center",
+                                "margin": "md",
+                            },
+                            {
+                                "type": "text",
+                                "text": "บาท",
+                                "color": "#9E9E9E",
+                                "size": "sm",
+                                "align": "center",
+                            },
+                        ],
+                    },
+                    {
+                        "type": "separator",
+                        "color": "#333333",
+                        "margin": "lg",
+                    },
+                    {
+                        "type": "text",
+                        "text": detail_text,
+                        "color": "#E5E5E5",
+                        "size": "sm",
+                        "align": "center",
+                        "wrap": True,
+                        "margin": "lg",
+                    },
+                    {
+                        "type": "text",
+                        "text": "ขอบคุณที่ใช้บริการ 💰",
+                        "color": "#8E8E8E",
+                        "size": "xs",
+                        "align": "center",
+                        "margin": "lg",
+                    },
+                ],
+            },
+        },
+    }
+
+
+
+def build_today_expense_flex(data: dict) -> dict:
+    total_expense = float(data.get("total_expense", 0))
+    today = data.get("date")
+    total_transactions = data.get("total_transactions", 0)
+
+    # แปลงวันที่เป็น พ.ศ.
+    if today:
+        if isinstance(today, str):
+            today = datetime.strptime(today, "%Y-%m-%d").date()
+
+        date_str = (
+            f"{today.day:02d}/{today.month:02d}/{today.year + 543}"
+        )
+    else:
+        date_str = "-"
+
+    # ข้อความกรณีไม่มีรายจ่าย
+    if total_transactions == 0:
+        detail_text = "วันนี้คุณยังไม่มีรายการรายจ่าย 🎉"
+    else:
+        detail_text = f"วันนี้คุณมีรายจ่ายทั้งหมด {total_transactions} รายการ"
+
+    return {
+        "type": "flex",
+        "altText": f"สรุปรายจ่ายวันนี้ {total_expense:,.2f} บาท",
+        "contents": {
+            "type": "bubble",
+            "size": "mega",
+            "styles": {
+                "body": {
+                    "backgroundColor": "#121212"
+                }
+            },
+            "body": {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "20px",
+                "contents": [
+                    {
+                        "type": "text",
+                        "text": "📊 สรุปรายจ่ายวันนี้",
+                        "color": "#FFFFFF",
+                        "weight": "bold",
+                        "size": "lg",
+                    },
+                    {
+                        "type": "text",
+                        "text": date_str,
+                        "color": "#9E9E9E",
+                        "size": "sm",
+                        "margin": "sm",
+                    },
+                    {
+                        "type": "separator",
+                        "color": "#333333",
+                        "margin": "lg",
+                    },
+                    {
+                        "type": "box",
+                        "layout": "vertical",
+                        "backgroundColor": "#1E1E1E",
+                        "cornerRadius": "12px",
+                        "paddingAll": "20px",
+                        "margin": "lg",
+                        "contents": [
+                            {
+                                "type": "text",
+                                "text": "รายจ่ายทั้งหมด",
+                                "color": "#9E9E9E",
+                                "size": "sm",
+                                "align": "center",
+                            },
+                            {
+                                "type": "text",
+                                "text": f"{total_expense:,.2f}",
+                                "color": "#EF4444",
+                                "weight": "bold",
+                                "size": "3xl",
+                                "align": "center",
+                                "margin": "md",
+                            },
+                            {
+                                "type": "text",
+                                "text": "บาท",
+                                "color": "#9E9E9E",
+                                "size": "sm",
+                                "align": "center",
+                            },
+                        ],
+                    },
+                    {
+                        "type": "separator",
+                        "color": "#333333",
+                        "margin": "lg",
+                    },
+                    {
+                        "type": "text",
+                        "text": "ขอบคุณที่ใช้บริการ 💰",
+                        "color": "#8E8E8E",
+                        "size": "xs",
+                        "align": "center",
+                        "margin": "lg",
                     },
                 ],
             },

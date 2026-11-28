@@ -82,3 +82,121 @@ def getSummeryCatetogy(user_id: str):
 
     finally:
         conn.close()
+
+def getTodayExpense(user_id: str):
+
+    today = date.today()
+
+    sql = """
+        SELECT
+            COALESCE(SUM(amount), 0) AS total_expense
+        FROM slip_transactions
+        WHERE user_id = %s
+        AND type = 'expense'
+        AND transaction_date = %s
+    """
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, (user_id, today))
+            result = cursor.fetchone()
+
+            return {
+                "date": str(today),
+                "total_expense": float(result["total_expense"])
+            }
+
+    finally:
+        conn.close()
+
+def update_transaction(user_id: str, transaction_id: int, data: dict):
+
+    allowed_columns = {
+        "receiver_name",
+        "amount",
+        "category",
+        "description",
+        "transaction_date",
+        "transaction_time",
+    }
+
+    updates = {
+        key: value
+        for key, value in data.items()
+        if key in allowed_columns
+    }
+
+    if not updates:
+        return False
+
+    set_clause = ", ".join(
+        f"`{column}` = %s" for column in updates
+    )
+
+    sql = f"""
+        UPDATE slip_transactions
+        SET {set_clause}
+        WHERE user_id = %s
+        AND id = %s
+    """
+
+    values = tuple(updates.values()) + (user_id, transaction_id)
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cursor:
+
+            cursor.execute(
+                """
+                SELECT id FROM slip_transactions
+                WHERE user_id = %s AND id = %s
+                """,
+                (user_id, transaction_id)
+            )
+
+            if not cursor.fetchone():
+                return False
+
+            cursor.execute(sql, values)
+            conn.commit()
+
+            return True
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+def delete_transaction(user_id: str, transaction_id: int):
+
+    sql = """
+        DELETE FROM slip_transactions
+        WHERE user_id = %s
+        AND id = %s
+    """
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cursor:
+
+            affected = cursor.execute(
+                sql,
+                (user_id, transaction_id)
+            )
+
+            conn.commit()
+
+            return affected > 0
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
