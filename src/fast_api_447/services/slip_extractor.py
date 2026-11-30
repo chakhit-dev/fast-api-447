@@ -55,10 +55,6 @@ def normalize_time(hour, minute) -> Optional[time]:
 
 
 def get_sorted_lines(ocr_data: Union[dict, str]) -> list[str]:
-    """
-    เรียงลำดับบรรทัดตามพิกัดแกน Y จากบนลงล่าง (หากส่ง dict จาก ocr.read มา)
-    หรือตัดบรรทัดจาก str ตรงๆ หากส่งมาแค่ text
-    """
     if isinstance(ocr_data, str):
         return [line.strip() for line in ocr_data.splitlines() if line.strip()]
 
@@ -79,18 +75,12 @@ def get_sorted_lines(ocr_data: Union[dict, str]) -> list[str]:
 
 
 def extract_receiver(lines: list[str]) -> Optional[str]:
-    """
-    ดึงชื่อผู้รับเงินจากรายการบรรทัดที่เรียงจากบนลงล่างแล้ว
-    รองรับทั้งสลิปโอนเงินทั่วไป สลิปร้านค้า และสลิปเติมเงินพร้อมเพย์/E-Wallet
-    """
-    # วิธีที่ 1: เช็ก 'ข้อมูลเพิ่มเติมจากผู้ให้บริการ' (กรณีเติมเงินพร้อมเพย์ / E-Wallet ของ SCB)
     for idx, line in enumerate(lines):
         if "ข้อมูลเพิ่มเติมจากผู้ให้บริการ" in line and idx + 1 < len(lines):
             extra_info = lines[idx + 1].strip()
             if extra_info and "สแกนคิวอาร์" not in extra_info:
                 return extra_info
 
-    # วิธีที่ 2: ค้นหาจากคำว่า "ไปยัง" (รองรับสระ/วรรณยุกต์เพี้ยน เช่น ไปย๊ง, ไปยัง่)
     for idx, line in enumerate(lines):
         match = re.match(r"^ไปย[ั๊้็]ง[่้๊๋ั็]*\s*(.*)$", line)
         if match:
@@ -109,7 +99,6 @@ def extract_receiver(lines: list[str]) -> Optional[str]:
             if collected:
                 return " ".join(collected)
 
-    # วิธีที่ 3 (Fallback): สำหรับสลิปที่ไม่มีคำว่า "ไปยัง" (เช่น K+, KTB, BBL)
     sender_account_passed = False
     collected = []
 
@@ -133,10 +122,6 @@ def extract_receiver(lines: list[str]) -> Optional[str]:
 
 
 def extract_amount(text: str) -> Optional[Decimal]:
-    """
-    รองรับตัวเลขยอดเงินที่มีช่องว่างคั่นกลาง (เช่น '1 23.OO' -> '123.00')
-    และกรณี OCR อ่านเลข 0 เพี้ยนเป็นตัว O หรือ o
-    """
     match = re.search(
         r"จำนวน(?:เงิน)?\s*:?\s*([\d,Oo\s]+(?:\.\s*[\dOo]{1,2})?)",
         text
@@ -159,13 +144,7 @@ def extract_amount(text: str) -> Optional[Decimal]:
 
 
 def extract_datetime(text: str):
-    """
-    รองรับวันที่ทั้งปี 2 หลัก และ 4 หลัก:
-    22/11/2569 - 08:16
-    22 พ.ย. 2569-08:16
-    9 มิ.ย. 64 01:41 U.
-    """
-    # 1. รูปแบบวันที่ตัวเลข
+
     numeric_pattern = (
         r"(\d{1,2})/(\d{1,2})/(\d{2,4})"
         r"\s*[-–]?\s*"
@@ -207,10 +186,6 @@ def extract_datetime(text: str):
 
 
 def extract_slip(ocr_data: Union[dict, str]) -> dict:
-    """
-    รับได้ทั้ง dict จาก read_image(image_bytes) ที่มี {"text": ..., "lines": ...}
-    หรือ str (result["text"]) แบบเดิม
-    """
     lines = get_sorted_lines(ocr_data)
     normalized_text = "\n".join(lines)
 

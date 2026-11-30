@@ -55,10 +55,6 @@ from PIL import Image, ImageChops, ImageEnhance
 
 
 def preprocess_slip_image(image_bytes: bytes) -> bytes:
-    """
-    ตัดขอบส่วนเกิน ขยายภาพ และเพิ่มความคมชัด (Contrast)
-    ช่วยให้ OCR อ่านตัวเลขขนาดเล็กชิดขอบขวา (เช่น 319.00) บนพื้นหลังลายน้ำได้ครบถ้วน
-    """
     img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
     # 1. ตัดขอบสีพื้นหลังส่วนเกิน
